@@ -17,8 +17,8 @@ import { createPrompt } from "./prompt.ts";
 import { rememberExchange, readDayTranscript } from "./history.ts";
 import { createQuotaKey, isWeakProductionHmac, readTrustedIp, updateQuotaByKey } from "./quota.ts";
 import { createCitationSplitter, sourcesFromCitations } from "./cite.ts";
-import { createRetrievalQuery, encodeSse, isFollowUpQuestion, parseAskRequest } from "./protocol.ts";
-import { findChunksByQuery } from "./retrieve.ts";
+import { createRetrievalQuery, encodeSse, isFollowUpQuestion, isPersonaQuestion, parseAskRequest } from "./protocol.ts";
+import { diversifyChunks, ensureAboutIntro, findChunksByQuery } from "./retrieve.ts";
 import type { AskBindings, ChatAdapter, EmbeddingAdapter, KnowledgeBundle, QuotaDatabase, ServiceConfig, SourceLink } from "./types.ts";
 
 export interface AnswerDeps {
@@ -251,14 +251,17 @@ export async function createAnswer(request: Request, env: AskBindings, deps: Ans
 
   let hits: ReturnType<typeof findChunksByQuery> = [];
   try {
-    hits = findChunksByQuery(readyBundle, vector, TOP_K);
+    hits = findChunksByQuery(readyBundle, vector, TOP_K * 4);
   } catch {
     await recordExchangeSafe(quotaDatabase, quotaKey, now, parsed.question, MSG.upstream, []);
     return finish(json(502, { error: "upstream", message: MSG.upstream, remaining }, cors), "upstream");
   }
   const strong = hits.filter((hit) => hit.score >= minScore);
-  let evidence = strong;
-  if (strong.length === 0 && isFollowUpQuestion(parsed.question)) {
+  let evidence = diversifyChunks(strong, { maxPerDocument: 2, finalLimit: TOP_K });
+  if (isPersonaQuestion(parsed.question)) {
+    evidence = ensureAboutIntro(evidence, readyBundle);
+  }
+  if (evidence.length === 0 && isFollowUpQuestion(parsed.question)) {
     const ids = parsed.history.flatMap((message) => message.sourceIds ?? []).slice(-PRIOR_SOURCE_LIMIT);
     evidence = listChunksByIds(readyBundle.chunks, ids).slice(0, PRIOR_SOURCE_LIMIT).map((chunk) => ({ ...chunk, score: 1 }));
   }

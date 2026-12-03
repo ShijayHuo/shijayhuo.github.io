@@ -4,7 +4,7 @@ import { createAnswer } from "../src/handler.ts";
 import { MSG } from "../src/limits.ts";
 import { SYSTEM_RULES } from "../src/prompt.ts";
 import { createQuotaKey, findOneQuotaByKey } from "../src/quota.ts";
-import type { ChatAdapter, ChatMessage } from "../src/types.ts";
+import type { ChatAdapter, ChatMessage, SourceLink } from "../src/types.ts";
 import {
   askEnv,
   askRequest,
@@ -395,4 +395,108 @@ test("允许的预检不占用额度", async () => {
   assert.equal(await response.text(), "");
   const key = await import("../src/quota.ts").then((quota) => quota.createQuotaKey("203.0.113.10", "test-hmac"));
   assert.equal(await findOneQuotaByKey(database, key), null);
+});
+
+test("你工作几年了会召回关于页，答案出现 9 年", async () => {
+  const bundle = await createFixtureBundle([
+    chunk({
+      id: "about-intro",
+      title: "关于",
+      url: "/about/",
+      heading: "",
+      text: "大家好，我是霍世杰，一个从业了 9 年的互联网老兵。",
+      vector: [0, 1, 0],
+    }),
+    chunk({
+      id: "interview-01",
+      title: "我是如何面试程序员的",
+      url: "/posts/how-to-interview/",
+      heading: "前言",
+      text: "面试程序员要看基本功。",
+      vector: [1, 0, 0],
+    }),
+  ]);
+  const embedding = fixedEmbedding([1, 0, 0]);
+  const chat = fixedChat(["我从业 9 年了。\n{\"cite\":[\"about-intro\"]}"]);
+  const response = await createAnswer(askRequest(JSON.stringify({ question: "你工作几年了" })), askEnv(), {
+    bundle,
+    database: createSqliteQuotaDatabase(),
+    embedding,
+    chat,
+  });
+  const events = await readEvents(response);
+  const sources = (events.find((event) => event.event === "sources")?.data as { sources: SourceLink[] }).sources;
+  assert.ok(sources.some((source) => source.url === "/about/"), "应包含关于页来源");
+  const answer = events.filter((event) => event.event === "token").map((event) => (event.data as { text: string }).text).join("");
+  assert.match(answer, /9/);
+  const prompt = chat.calls[0]?.[1]?.content ?? "";
+  assert.match(prompt, /从业了 9 年/);
+});
+
+test("复合个人问题同时召回关于页和面试文章", async () => {
+  const bundle = await createFixtureBundle([
+    chunk({
+      id: "about-intro",
+      title: "关于",
+      url: "/about/",
+      heading: "",
+      text: "大家好，我是霍世杰，一个从业了 9 年的互联网老兵。",
+      vector: [0, 1, 0],
+    }),
+    chunk({
+      id: "interview-01",
+      title: "我是如何面试程序员的",
+      url: "/posts/how-to-interview/",
+      heading: "一",
+      text: "面试要看基本功。",
+      vector: [1, 0, 0],
+    }),
+    chunk({
+      id: "interview-02",
+      title: "我是如何面试程序员的",
+      url: "/posts/how-to-interview/",
+      heading: "二",
+      text: "面试要看项目经验。",
+      vector: [0.99, 0, 0],
+    }),
+    chunk({
+      id: "interview-03",
+      title: "我是如何面试程序员的",
+      url: "/posts/how-to-interview/",
+      heading: "三",
+      text: "面试要看沟通能力。",
+      vector: [0.98, 0, 0],
+    }),
+    chunk({
+      id: "other",
+      title: "其他",
+      url: "/posts/other/",
+      heading: "",
+      text: "其他文章内容。",
+      vector: [0.97, 0, 0],
+    }),
+    chunk({
+      id: "another",
+      title: "另一篇",
+      url: "/posts/another/",
+      heading: "",
+      text: "另一篇内容。",
+      vector: [0.96, 0, 0],
+    }),
+  ]);
+  const embedding = fixedEmbedding([1, 0, 0]);
+  const chat = fixedChat(["答案。\n{\"cite\":[\"about-intro\",\"interview-01\"]}"]);
+  const response = await createAnswer(askRequest(JSON.stringify({ question: "你工作几年了，有哪些特点" })), askEnv(), {
+    bundle,
+    database: createSqliteQuotaDatabase(),
+    embedding,
+    chat,
+  });
+  const events = await readEvents(response);
+  const sources = (events.find((event) => event.event === "sources")?.data as { sources: SourceLink[] }).sources;
+  assert.ok(sources.some((source) => source.url === "/about/"), "应包含关于页");
+  assert.ok(sources.some((source) => source.url === "/posts/how-to-interview/"), "应包含面试文章");
+  const prompt = chat.calls[0]?.[1]?.content ?? "";
+  assert.match(prompt, /从业了 9 年/);
+  assert.match(prompt, /面试/);
 });

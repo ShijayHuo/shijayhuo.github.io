@@ -21,6 +21,14 @@ export function isFollowUpQuestion(question: string): boolean {
   return FOLLOW_UP_PREFIXES.some((prefix) => text.startsWith(prefix));
 }
 
+const PERSONA_REF_RE = /你|我|霍世杰|阿杰/;
+const PERSONA_KEYWORD_RE = /工作|从业|经历|经验|几年|多久|特点|性格|个性|为人|价值观|兴趣|爱好|擅长|谁|名字|介绍/;
+
+export function isPersonaQuestion(question: string): boolean {
+  const text = question.trim();
+  return PERSONA_REF_RE.test(text) && PERSONA_KEYWORD_RE.test(text);
+}
+
 export function createRetrievalQuery(question: string, history: HistoryMessage[]): string {
   const previous = history
     .filter((message) => message.role === "user")
