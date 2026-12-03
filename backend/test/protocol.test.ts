@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MSG } from "../src/limits.ts";
-import { createRetrievalQuery, createSourceList, isFollowUpQuestion, parseAskRequest } from "../src/protocol.ts";
+import { createRetrievalQuery, createSourceList, isFollowUpQuestion, isPersonaQuestion, parseAskRequest } from "../src/protocol.ts";
 import { listAllowedOrigins } from "../src/handler.ts";
 import { readFixture, parseSse } from "./harness.ts";
 
@@ -54,4 +54,13 @@ test("来源名单空值和通配符都拒绝", () => {
   assert.deepEqual(listAllowedOrigins({ ASK_ALLOWED_ORIGINS: "" }), []);
   assert.deepEqual(listAllowedOrigins({ ASK_ALLOWED_ORIGINS: "*" }), []);
   assert.deepEqual(listAllowedOrigins({ ASK_ALLOWED_ORIGINS: "https://a.example, https://b.example" }), ["https://a.example", "https://b.example"]);
+});
+
+test("经历年限和性格类问题被识别为个人问题", () => {
+  assert.equal(isPersonaQuestion("你工作几年了"), true);
+  assert.equal(isPersonaQuestion("你工作了几年了"), true);
+  assert.equal(isPersonaQuestion("你工作几年了，有哪些特点"), true);
+  assert.equal(isPersonaQuestion("霍世杰是谁"), true);
+  assert.equal(isPersonaQuestion("阿杰的税号是多少"), false);
+  assert.equal(isPersonaQuestion("Redis 有什么特点"), false);
 });
